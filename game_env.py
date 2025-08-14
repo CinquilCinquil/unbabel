@@ -1,3 +1,4 @@
+import sys
 import pygame
 import random as rnd
 from agent import Agent, Piece
@@ -62,8 +63,12 @@ class GameEnv:
 
         self.screen = pygame.display.set_mode((self.screen_width, self.screen_height))
         #self.clock = pygame.time.Clock()
-        self.font_normal = pygame.font.Font('C:\Windows\Fonts\micross.ttf', 18)
-        self.font_small = pygame.font.Font('C:\Windows\Fonts\micross.ttf', 14)
+        if sys.platform.startswith('win'):
+            self.font_normal = pygame.font.Font('C:\Windows\Fonts\micross.ttf', 18)
+            self.font_small = pygame.font.Font('C:\Windows\Fonts\micross.ttf', 14)
+        else:
+            self.font_normal = pygame.font.SysFont('dejavusans', 18, bold=True)
+            self.font_small = pygame.font.SysFont('dejavusans', 14, bold=True)
 
         print("GAME ENV INITIALIZED")
 
