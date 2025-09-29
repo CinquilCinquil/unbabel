@@ -10,10 +10,9 @@ def unpack_action(action : AgentAction):
         action = dict(action)
     
     discrete_action = action["action"]
-    dx, dy = action["dx"] - 1, action["dy"] - 1
     agent_ind = action["agent"]
     speech = action["speech"]
-    return discrete_action, dx, dy, agent_ind, speech
+    return discrete_action, agent_ind, speech
 
 def get_action_id(action : AgentAction):
     discrete_action, _, _, _, _ = unpack_action(action)
@@ -50,11 +49,6 @@ def cell_free(x, y, agents):
         if agent.x == x and agent.y == y:
             return False
     return True
-
-def drop_piece_in_room(piece, instances, grid_size, ):
-    new_x, new_y = get_random_pos(instances, grid_size)
-    piece.x = new_x
-    piece.y = new_y
 
 color_dict = {
     0 : (255, 255, 255),

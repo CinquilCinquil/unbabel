@@ -3,15 +3,16 @@ import gymnasium as gym
 from env import CustomEnv
 from game_env import GameEnv
 
+from experiment_config import env_config
 from sb3_plus import MultiOutputPPO
 
 game_env = GameEnv(
-                    max_steps= 256,
-                    n_colors= 3,
-                    n_agents= 9,
-                    n_pieces= 9,
-                    n_letters= 2,
-                    grid_size = 12)
+                    max_steps= env_config["max_steps"],
+                    n_colors= env_config["n_colors"],
+                    n_agents= env_config["n_agents"],
+                    n_pieces= env_config["n_pieces"],
+                    n_letters= env_config["n_letters"],
+                    grid_size= env_config["grid_size"])
 env = CustomEnv(env=game_env)
 
 model_path = "saves/coolmodel.save"
@@ -30,9 +31,7 @@ for i in range(1000):
     print("Saving...")
     model.save(model_path)
 
-"""
-# The ideia is train the agent together with n of its clones and update the clones with the new knowladge every k steps
-
+""" eval
 obs = env.reset()
 
 for _ in range(1000):

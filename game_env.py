@@ -72,13 +72,6 @@ class GameEnv:
 
         print("GAME ENV INITIALIZED")
 
-        Agent.max_agent_id = self.n_agents
-        Agent.max_piece_letter = self.n_letters
-        Agent.grid_size = self.grid_size
-        Agent.n_colors = self.n_colors
-        Agent.listen_history_size = self.listen_history_size
-        Agent.vision_grid_size = 5
-
     def init_instances(self, model):
         self.agents.clear()
         self.learning_agent_id = rnd.randint(1, self.n_agents)

@@ -1,78 +1,47 @@
 from enum import Enum
+from experiment_config import reward_config, env_config, gym_env_config
 from utils import (AgentAction, AgentObs,
-    calculate_dis, get_random_pos, get_emtpy_speech, cell_free, unpack_action, drop_piece_in_room)
-
-reward_config = {
-    "invalid_movement_penalty" : 1,
-    "invalid_pick_up_penalty" : 1,
-    "invalid_offer_penalty" : 1,
-    "invalid_stop_offering_penalty" : 1,
-    "invalid_drop_piece_penalty" : 1,
-    "correct_pick_up_reward" : 1,
-    "successful_offer_reward" : 1,
-    "accept_piece_reward" : 3,
-    "piece_found_reward" : 20,
-    "teammate_piece_found_reward" : 0.5,
-}
+    calculate_dis, get_random_pos, get_emtpy_speech, unpack_action)
 
 class AgentActions(Enum):
-    MOVE = 0
-    PICK_UP_A_PIECE = 1
+    SPEAK = 1
     OFFER_A_PIECE = 2
     ACCEPT_A_PIECE = 3
-    STOP_OFFERING_A_PIECE = 4
-    DROP_PIECE = 5
-    SPEAK = 6
+    OPEN_CHANNEL = 4
+    CLOSE_CHANNEL = 5
 
 class Agent:
 
-    max_agent_id = 0
-    max_piece_letter = 0
-    grid_size = 0
-    n_colors = 0
-    listen_history_size = 0
-    vision_grid_size = 0
+    max_agent_id = env_config["n_agents"]
+    max_piece_letter = env_config["n_letters"]
+    listen_history_size = gym_env_config["agent_dialogue_history_size"]
 
-    def __init__(self, id, x, y, model):
+    def __init__(self, id, model):
         self.id = id
-        self.x = x
-        self.y = y
         self.color = None
-        self.piece = None
-        self.piece_in_hand = None
-        self.piece_being_offered = None
-        self.agent_with_offer = None
+        self.desired_piece = None
+        self.current_piece = None
         
         self.model = model
         self.reward = 0
         self.my_speech = get_emtpy_speech() # what i said this turn
-        self.listen_history = [get_emtpy_speech() for i in range(Agent.listen_history_size)]
+        self.listen_history = [
+            [get_emtpy_speech() for i in range(Agent.listen_history_size)]
+            for j in range(env_config["n_neighbours"])
+        ]
 
-    def step(self, action : AgentAction, env_info) -> float:
-        discrete_action, dx, dy, agent_ind, speech = unpack_action(action)
-        agents, pieces = env_info
+    def step(self, action : AgentAction, agents) -> float:
+        discrete_action, agent_ind, speech = unpack_action(action)
         self._reset_speech()
 
-        if AgentActions.MOVE.value == discrete_action:
-            self.move(dx, dy, agents)
-        elif AgentActions.PICK_UP_A_PIECE.value == discrete_action:
-            self.pick_up_a_piece(pieces)
-        elif AgentActions.OFFER_A_PIECE.value == discrete_action:
-            self.offer_a_piece(agents, agent_ind)
+        if AgentActions.OFFER_A_PIECE.value == discrete_action:
+            self.offer_a_piece(...)
         elif AgentActions.ACCEPT_A_PIECE.value == discrete_action:
-            self.accept_a_piece(agents, pieces, agent_ind)
-        elif AgentActions.STOP_OFFERING_A_PIECE.value == discrete_action:
-            self.stop_offering_a_piece(agents, agent_ind)
-        elif AgentActions.DROP_PIECE.value == discrete_action:
-            self.drop_piece(agents, pieces)
-        elif AgentActions.SPEAK.value == discrete_action:
-            self.speak(speech)
+            self.accept_a_piece(...)
         else:
             ... # do nothing
 
-        if self.piece_in_hand != None:
-            self.piece_in_hand.x = self.x
-            self.piece_in_hand.y = self.y
+        self._speak(speech)
 
         return self._get_reward()
 
@@ -80,106 +49,40 @@ class Agent:
         agents, pieces = env_info
 
         self._process_listen_history(agents)
-        vision_grid = self._process_vision_grid(agents, pieces)
-        offer = self._process_offer(agents)
+
+        neighbours = []
+        channels = []
+        for agent in agents:
+            if calculate_dis(agent.x, agent.y, self.x, self.y) <= Agent.vision_dis():
+                neighbours.append(agent.id)
+                channels.append(0) # TODO: this must vary (0 or 1)
         
-        obs_dict = {"eyes" : vision_grid, "offer" : offer, "desired_piece" : self.desired_piece}
-        for i in range(Agent.listen_history_size):
-            obs_dict["speech " + str(i + 1)] = self.listen_history[i]
+        obs_dict = {
+            "neighbours" : neighbours, #TODO: follow box shape in experiment_config.py
+            "channels" : channels #TODO: add this in experiment_config.py
+        }
+        
+        for j in range(env_config["max_neighbours"]):
+            for i in range(gym_env_config["agent_dialogue_history_size"]):
+                obs_dict["speech_" + str(i + 1) + "_neighbour" + str(j + 1)] = self.listen_history[j][i]
 
         return obs_dict
 
     def choose_action(self, obs : AgentObs) -> AgentAction:
+        """Non-learning agent way of choosing actions"""
         action, _ = self.model.predict(obs)
         return action
 
     def is_learning_agent(self):
         return self.model == None
 
-    def move(self, dx : int, dy : int, agents : list) -> None:
-        new_x = self.x + dx
-        new_y = self.y + dy
-
-        in_bounds = new_x < Agent.grid_size and new_y < Agent.grid_size and 0 <= new_x and 0 <= new_y
-
-        if in_bounds and cell_free(new_x, new_y, agents):
-            self.x, self.y = new_x, new_y
-        elif self.is_learning_agent():
-            self.reward -= reward_config["invalid_movement_penalty"]
-
-    def pick_up_a_piece(self, pieces):
-        if self.piece_in_hand == None:
-            for piece in pieces:
-                if piece.x == self.x and piece.y == self.y:
-                    if piece.color == self.color:
-                        self.piece_in_hand = piece
-                        self.reward += reward_config["correct_pick_up_reward"]
-                    elif self.is_learning_agent():
-                        self.reward -= reward_config["invalid_pick_up_penalty"]
-                    break
-
     def offer_a_piece(self, agents, agent_ind):
-        if agent_ind != self.id - 1 and self.piece_in_hand != None:
-            target_agent = agents[agent_ind]
-
-            target_not_being_offered = target_agent.agent_with_offer == None
-            target_in_distance = calculate_dis(self.x, self.y, target_agent.x, target_agent.y) <= Agent.vision_dis()
-
-            reward = 0
-            if target_not_being_offered and target_in_distance:
-                target_agent.agent_with_offer = self.id
-                target_agent.piece_being_offered = self.piece_in_hand
-                reward += reward_config["successful_offer_reward"]
-            else:
-                reward -= reward_config["invalid_offer_penalty"]
-
-            if self.is_learning_agent():
-                self.reward += reward
+        ...
 
     def accept_a_piece(self, agents, pieces, agent_ind):
-        target_agent = agents[agent_ind]
-        if self.piece_being_offered != None and target_agent.piece_in_hand == self.piece_being_offered:
+        ...
 
-            if self.is_learning_agent():
-                self.reward += reward_config["accept_piece_reward"]
-            
-            if self.piece_in_hand != None:
-                self.drop_piece(agents, pieces)
-            
-            if (self.piece_being_offered.color == self.piece.color
-                and self.piece_being_offered.letter == self.piece.letter):
-
-                if self.is_learning_agent():
-                    self.reward += reward_config["piece_found_reward"]
-                else:
-                    self.reward += reward_config["teammate_piece_found_reward"]
-                
-                pieces.remove(self.piece_being_offered)
-                print("Piece found!")
-            else:
-                print("Trade!")
-                self.piece_in_hand = self.piece_being_offered
-            
-            self.piece_being_offered = None
-            self.agent_with_offer = None
-            target_agent.piece_in_hand = None
-    
-    def stop_offering_a_piece(self, agents, agent_ind):
-        target_agent = agents[agent_ind]
-        if self.piece_in_hand != None and target_agent.piece_being_offered == self.piece_in_hand:
-            self.agent_with_offer = None
-            target_agent.piece_being_offered = None
-        elif self.is_learning_agent():
-            self.reward -= reward_config["invalid_stop_offering_penalty"]
-
-    def drop_piece(self, agents, pieces):
-        if self.piece_in_hand != None:
-            drop_piece_in_room(self.piece_in_hand, agents + pieces, Agent.grid_size)
-            self.piece_in_hand = None
-        elif self.is_learning_agent():
-            self.reward -= reward_config["invalid_drop_piece_penalty"]
-
-    def speak(self, speech):
+    def _speak(self, speech):
         self.my_speech = speech
     
     def reset(self, agents, color, piece):
@@ -203,40 +106,8 @@ class Agent:
         self.reward = 0
         return reward
 
-    def _process_vision_grid(self, agents, pieces):
-        # (agent id, agent color, piece letter, piece color,
-        # letter of piece that agent is holding, color of piece that agent is holding)
-        vision_grid = [[(0, 0, 0, 0, 0, 0) for i in range(Agent.vision_grid_size)]
-                        for j in range(Agent.vision_grid_size)]
-
-        for agent in agents:
-            if calculate_dis(agent.x, agent.y, self.x, self.y) <= Agent.vision_dis():
-                x_, y_ = agent.x - (self.x - 2), agent.y - (self.y - 2)
-                _, _, piece_letter, piece_color, _, _  = vision_grid[x_][y_]
-
-                vision_grid[x_][y_] = (
-                    agent.id / Agent.max_agent_id,
-                    agent.color / Agent.n_colors,
-                    piece_letter,
-                    piece_color,
-                    0 if agent.piece_in_hand == None else agent.piece_in_hand.letter / Agent.max_piece_letter,
-                    0 if agent.piece_in_hand == None else agent.piece_in_hand.color / Agent.n_colors)
-
-        for piece in pieces:
-            if calculate_dis(piece.x, piece.y, self.x, self.y) <= Agent.vision_dis():
-                x_, y_ = piece.x - (self.x - 2), piece.y - (self.y - 2)
-                agent_id, agent_color, _, _, piece_in_hand_letter, piece_in_hand_color = vision_grid[x_][y_]
-
-                vision_grid[x_][y_] = (agent_id,
-                    agent_color,
-                    piece.letter / Agent.max_piece_letter,
-                    piece.color / Agent.n_colors,
-                    piece_in_hand_letter,
-                    piece_in_hand_color)
-                
-        return vision_grid
-
     def _process_listen_history(self, agents):
+        #TODO: prob will change
         speech = None
         min_dis = 10000
         for agent in agents:
@@ -252,22 +123,11 @@ class Agent:
         if len(self.listen_history) > Agent.listen_history_size:
             self.listen_history.pop(0)
 
-    def _process_offer(self, agents):
-        # piece letter, piece color, target agent, am i holding a piece
-        offer = [(
-            self.piece_being_offered.letter / Agent.max_piece_letter if self.piece_being_offered != None else 0,
-            self.piece_being_offered.color / Agent.n_colors if self.piece_being_offered != None else 0,
-            self.agent_with_offer / Agent.max_agent_id if self.agent_with_offer != None else 0,
-            float(self.piece_in_hand != None)
-        )]
-
-        return offer
-
     @property
     def desired_piece(self):
         return [(
             self.piece.letter / Agent.max_piece_letter,
-            self.piece.color / Agent.n_colors
+            self.piece.color / env_config["n_colors"]
         )]
 
     def vision_dis():
@@ -282,4 +142,4 @@ class Piece:
 
     def make_new_piece(pieces, letter):
         x, y = get_random_pos(pieces, Agent.grid_size)
-        return Piece(x, y, None, letter) # Set color later
+        return Piece(x, y, None, letter) # Color is set later
