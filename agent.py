@@ -1,70 +1,54 @@
 from enum import Enum
-from experiment_config import reward_config, env_config, gym_env_config
-from utils import (AgentAction, AgentObs,
-    calculate_dis, get_random_pos, get_emtpy_speech, unpack_action)
+from experiment_config import reward_config, env_config
+from utils import (AgentAction, AgentObs, get_emtpy_speech, 
+                   unpack_action, get_new_number, get_hamming_matches, format_vec)
 
 class AgentActions(Enum):
-    SPEAK = 1
-    OFFER_A_PIECE = 2
-    ACCEPT_A_PIECE = 3
-    OPEN_CHANNEL = 4
-    CLOSE_CHANNEL = 5
+    SPEAK = 0
+    CHOOSE_NUMBER = 1
 
 class Agent:
 
-    max_agent_id = env_config["n_agents"]
-    max_piece_letter = env_config["n_letters"]
-    listen_history_size = gym_env_config["agent_dialogue_history_size"]
+    listen_history_size = 1
 
     def __init__(self, id, model):
         self.id = id
-        self.color = None
-        self.desired_piece = None
-        self.current_piece = None
+
+        self.my_number = None
+        self.number_guess = None
         
         self.model = model
         self.reward = 0
         self.my_speech = get_emtpy_speech() # what i said this turn
-        self.listen_history = [
-            [get_emtpy_speech() for i in range(Agent.listen_history_size)]
-            for j in range(env_config["n_neighbours"])
-        ]
+        self.listen_history = [get_emtpy_speech() for i in range(Agent.listen_history_size)]
+
+        self.log_data = {}
 
     def step(self, action : AgentAction, agents) -> float:
-        discrete_action, agent_ind, speech = unpack_action(action)
+        discrete_action, number, speech = unpack_action(action)
         self._reset_speech()
 
-        if AgentActions.OFFER_A_PIECE.value == discrete_action:
-            self.offer_a_piece(...)
-        elif AgentActions.ACCEPT_A_PIECE.value == discrete_action:
-            self.accept_a_piece(...)
+        if AgentActions.SPEAK.value == discrete_action:
+            self.speak(speech)
+        elif AgentActions.CHOOSE_NUMBER.value == discrete_action:
+            self.choose_a_number(number, agents)
         else:
             ... # do nothing
 
-        self._speak(speech)
-
+        if self.is_learning_agent():
+            self.reward += reward_config["time_penalty"]
+        
         return self._get_reward()
 
     def process_obs(self, env_info) -> AgentObs:
-        agents, pieces = env_info
+        agents = env_info
 
         self._process_listen_history(agents)
-
-        neighbours = []
-        channels = []
-        for agent in agents:
-            if calculate_dis(agent.x, agent.y, self.x, self.y) <= Agent.vision_dis():
-                neighbours.append(agent.id)
-                channels.append(0) # TODO: this must vary (0 or 1)
         
         obs_dict = {
-            "neighbours" : neighbours, #TODO: follow box shape in experiment_config.py
-            "channels" : channels #TODO: add this in experiment_config.py
+            "my_number" : self.my_number,
+            "neighbour_speech" : self.listen_history[0],
         }
-        
-        for j in range(env_config["max_neighbours"]):
-            for i in range(gym_env_config["agent_dialogue_history_size"]):
-                obs_dict["speech_" + str(i + 1) + "_neighbour" + str(j + 1)] = self.listen_history[j][i]
 
         return obs_dict
 
@@ -76,27 +60,37 @@ class Agent:
     def is_learning_agent(self):
         return self.model == None
 
-    def offer_a_piece(self, agents, agent_ind):
-        ...
+    def choose_a_number(self, number, agents):
+        self.number_guess = format_vec(number)
 
-    def accept_a_piece(self, agents, pieces, agent_ind):
-        ...
+        def guessing_reward(self, agent):
+            matches = get_hamming_matches(self.number_guess, agent.my_number)
+            self.reward += matches * reward_config["number_partially_right"]
 
-    def _speak(self, speech):
-        self.my_speech = speech
+            self.log_data["matches"] += matches
+            self.log_data["n_guesses"] += 1
+
+            if matches == env_config["number_length"]:
+                self.reward += reward_config["got_number_right"]
+
+        if not self.is_learning_agent():
+            for agent in agents:
+                if agent.id != self.id:
+                    guessing_reward(self, agent)
+
+    def speak(self, speech):
+        self.my_speech = format_vec(speech)
     
-    def reset(self, agents, color, piece):
+    def reset(self):
         for i in range(Agent.listen_history_size):
             self.listen_history[i] = get_emtpy_speech()
         self._reset_speech()
         self.reward = 0
 
-        self.x, self.y = get_random_pos(agents, Agent.grid_size)
-        self.color = color
-        self.piece = piece
-        self.piece_in_hand = None
-        self.piece_being_offered = None
-        self.agent_with_offer = None
+        self.log_data["matches"] = 0
+        self.log_data["n_guesses"] = 0
+
+        self.my_number = get_new_number()
 
     def _reset_speech(self):
         self.my_speech = get_emtpy_speech()
@@ -107,39 +101,9 @@ class Agent:
         return reward
 
     def _process_listen_history(self, agents):
-        #TODO: prob will change
-        speech = None
-        min_dis = 10000
         for agent in agents:
-            if agent.id != self.id and not agent.my_speech.any():
-                dis_to_agent = calculate_dis(agent.x, agent.y, self.x, self.y)
-                if dis_to_agent < min_dis <= 5:
-                    min_dis = dis_to_agent
-                    speech = agent.my_speech
-
-        if speech != None:
-            self.listen_history.append(speech)
+            if agent.id != self.id:
+                self.listen_history.append(agent.my_speech)
         
         if len(self.listen_history) > Agent.listen_history_size:
             self.listen_history.pop(0)
-
-    @property
-    def desired_piece(self):
-        return [(
-            self.piece.letter / Agent.max_piece_letter,
-            self.piece.color / env_config["n_colors"]
-        )]
-
-    def vision_dis():
-        return int(Agent.vision_grid_size/2)
-
-class Piece:
-    def __init__(self, x, y, color, letter):
-        self.x = x
-        self.y = y
-        self.color = color
-        self.letter = letter
-
-    def make_new_piece(pieces, letter):
-        x, y = get_random_pos(pieces, Agent.grid_size)
-        return Piece(x, y, None, letter) # Color is set later

@@ -1,8 +1,10 @@
 import numpy as np
 import random as rnd
 from typing import Dict, Union
+from experiment_config import env_config, gym_env_config
 
-AgentAction = Dict[int, Union[int, np.ndarray]]
+#TODO: UPDATE
+AgentAction = Dict[int, Union[int, np.ndarray, np.ndarray]]
 AgentObs = Dict[int, np.ndarray]
 
 def unpack_action(action : AgentAction):
@@ -10,56 +12,37 @@ def unpack_action(action : AgentAction):
         action = dict(action)
     
     discrete_action = action["action"]
-    agent_ind = action["agent"]
+    number = action["number"]
     speech = action["speech"]
-    return discrete_action, agent_ind, speech
+    return discrete_action, number, speech
+
+def get_hamming_matches(vec1 : np.ndarray, vec2 : np.ndarray):
+    assert vec1.shape == vec2.shape
+    
+    _sum = 0
+    for i in range(vec1.shape[1]):
+        _sum += int(vec1[0][i] == vec2[0][i])
+    return _sum
 
 def get_action_id(action : AgentAction):
-    discrete_action, _, _, _, _ = unpack_action(action)
-    return discrete_action
+    return action["action"]
 
-#TODO: this should rely on action_space info
 def get_action_queue():
     action_queue = {}
-    for i in range(8):
+    for i in range(gym_env_config["n_actions"]):
         action_queue[i] = []
     return action_queue
 
-def calculate_dis(x1, y1, x2, y2):
-    return ((x1 - x2) ** 2 + (y1 - y2) ** 2) ** 0.5
+def format_vec(vec : np.ndarray):
+    for i in range(vec.shape[1]):
+        vec[0][i] += env_config["number_n_characters"]//2
+    
+    return vec
 
-def get_random_pos(instances, grid_size):
-    for i in range(grid_size ** 2):
-        x, y = rnd.randint(0, grid_size - 1), rnd.randint(0, grid_size - 1)
-        return_ = True
-        for instance in instances:
-            if instance.x == x and instance.y == y:
-                return_ = False
-                break
-        if return_:
-            return x, y
-    raise Exception("EMPTY CELL NOT FOUND")
+def get_new_number():
+    return np.array(
+        [[rnd.randint(0, env_config["number_n_characters"] - 1) for i in range(env_config["number_length"])]],
+          dtype=env_config["number_type"])
 
-#TODO: replace action and obs space definitions in code
 def get_emtpy_speech():
-    return np.array([[0 for i in range(120)]], dtype=np.float32)
-
-def cell_free(x, y, agents):
-    for agent in agents:
-        if agent.x == x and agent.y == y:
-            return False
-    return True
-
-color_dict = {
-    0 : (255, 255, 255),
-    1 : (255, 0, 0),
-    2 : (0, 255, 0),
-    3 : (0, 0, 255),
-}
-
-def get_color(color, dark = False):
-    if dark:
-        r, g, b  = color_dict[color % (1 + len(color_dict))]
-        return (r//2, g//2, b//2)
-    else:
-        return color_dict[color % (1 + len(color_dict))]
+    return np.array([[0 for i in range(env_config["speech_length"])]], dtype=env_config["speech_type"])

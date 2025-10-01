@@ -1,8 +1,8 @@
 import sys
 import pygame
 import random as rnd
-from agent import Agent, Piece
-from utils import AgentAction, AgentObs, get_color, get_action_id, get_action_queue
+from agent import Agent
+from utils import AgentAction, AgentObs, get_action_id, get_action_queue
 
 WHITE = (255, 255, 255)
 BLACK = (0, 0, 0)
@@ -10,48 +10,24 @@ BACKGROUND_COLOR = (215,230,214)
 GRAY = (215 - 50,230 - 50,214 - 50)
 RED = (255, 0, 0)
 GREEN = (0, 255, 0)
-BLUE = (0, 255, 0)
+BLUE = (0, 0, 255)
 
 # -----
-
-def generate_piece_color(agent_color, n_colors):
-    piece_color = rnd.randint(0, n_colors - 1)
-    if piece_color == (agent_color - 1):
-        piece_color = (piece_color + rnd.randint(1, n_colors - 1)) % n_colors
-    return piece_color + 1
 
 class GameEnv:
     def __init__(self,
                  max_steps,
-                 n_colors,
-                 n_agents,
-                 n_pieces,
-                 n_letters,
-                 grid_size,
-                 cell_size = 24,
-                 listen_history_size = 5,
                  fps = 60):
         self.step_ = 0
         self.max_steps = max_steps
         self.fps = fps
-        self.n_agents = n_agents
-        self.n_letters = n_letters
-        self.n_pieces = n_pieces
-        self.n_colors = n_colors
-        self.listen_history_size = listen_history_size
 
-        self.grid_size = grid_size
-        self.cell_size = cell_size
+        self.n_agents = 2
 
         self.agents : list[Agent] = []
-        self.pieces : list[Piece] = []
         self.learning_agent_id = -1
 
-        assert 0 < self.n_agents <= self.n_pieces
-        assert self.n_colors > 1
-        assert self.n_letters > 0
-
-        self.ep_reward = 0
+        self.ep_reward = 0 # TODO: make into statistic
 
         self._init()
 
@@ -59,10 +35,14 @@ class GameEnv:
         pygame.init()
         pygame.font.init()
 
-        self.screen_width, self.screen_height = self.grid_size * self.cell_size, self.grid_size * self.cell_size
+        self.grid_size = 24
+        self.cell_size = 16
+        self.screen_width, self.screen_height = 1.5 * self.grid_size * self.cell_size, self.grid_size * self.cell_size
 
         self.screen = pygame.display.set_mode((self.screen_width, self.screen_height))
+
         #self.clock = pygame.time.Clock()
+
         if sys.platform.startswith('win'):
             self.font_normal = pygame.font.Font('C:\Windows\Fonts\micross.ttf', 18)
             self.font_small = pygame.font.Font('C:\Windows\Fonts\micross.ttf', 14)
@@ -77,30 +57,18 @@ class GameEnv:
         self.learning_agent_id = rnd.randint(1, self.n_agents)
         for i in range(self.n_agents):
             if i + 1 == self.learning_agent_id:
-                self.agents.append(Agent(i + 1, 0, 0, None)) # Learning agent
+                self.agents.append(Agent(i + 1, None))
             else:
-                self.agents.append(Agent(i + 1, 0, 0, model))
+                self.agents.append(Agent(i + 1, model))
 
         self.reset()
 
     def reset(self):
         self.step_ = 0
         self.ep_reward = 0
-        self.collective_reward = 0
-
-        #TODO: generalize this for color teams of different sizes
-        agent_colors = [(i % self.n_colors) + 1 for i in range(self.n_agents)]
-        rnd.shuffle(agent_colors)
-
-        self.pieces.clear()
-        for i in range(self.n_pieces):
-            self.pieces.append(Piece.make_new_piece(self.pieces, rnd.randint(1, self.n_letters)))
-            if i >= self.n_agents:
-                self.pieces[-1].color = rnd.randint(1, self.n_colors)
 
         for i in range(self.n_agents):
-            self.pieces[i].color = generate_piece_color(agent_colors[i], self.n_colors)
-            self.agents[i].reset(self.agents, agent_colors[i], self.pieces[i])
+            self.agents[i].reset()
 
         return self.learning_agent.process_obs(self.env_info)
 
@@ -111,8 +79,16 @@ class GameEnv:
         obs = self.learning_agent.process_obs(self.env_info)
 
         if self.step_ >= self.max_steps:
-            print("END OF EPISODE", "TOTAL REWARD: ", self.ep_reward + self.collective_reward)
-            return obs, self.collective_reward, True, False
+
+            for agent in self.agents:
+                if not agent.is_learning_agent():
+                    stat = agent.log_data["matches"]/agent.log_data["n_guesses"]
+                    print("Matches/Ep: ", stat)
+                    with open("data_file.txt", 'a+') as file:
+                        file.write(str(stat) + "\n")
+
+            print("END OF EPISODE", "TOTAL REWARD: ", self.ep_reward)
+            return obs, 0, True, False
 
         # Start of Frame
 
@@ -127,7 +103,7 @@ class GameEnv:
         env_info = self.env_info
         action_queue = {}
 
-        action_queue = get_action_queue()
+        action_queue : dict[list] = get_action_queue()
 
         # Choosing other agent's actions
         for agent in self.agents:
@@ -138,15 +114,13 @@ class GameEnv:
             else:
                 action_queue[get_action_id(learning_agent_action)].append((self.learning_agent_id, learning_agent_action))
 
+        # Executing the actions
         for action_id in action_queue:
             for pair in action_queue[action_id]:
                 agent_id, action = pair
-                agent = self.agents[agent_id - 1]
+                agent : Agent = self.agents[agent_id - 1]
 
-                if not agent.is_learning_agent():
-                    self.collective_reward += agent.step(action, env_info)
-                else:
-                    reward = agent.step(action, env_info)
+                reward += agent.step(action, env_info)
 
         obs = self.learning_agent.process_obs(env_info)
 
@@ -175,27 +149,35 @@ class GameEnv:
                                 width = 1)
         # AGENTS  
         for agent in self.agents:
+
+            agent_x = 3
+            agent_y = 5 if agent.is_learning_agent() else 16
+
             pygame.draw.circle(self.screen,
-                                color = get_color(agent.color),
-                                center = (agent.x  * self.cell_size, agent.y  * self.cell_size),
+                                color = RED,
+                                center = (agent_x  * self.cell_size, agent_y  * self.cell_size),
                                 radius = 16)
-            # piece agent wants
-            pygame.draw.circle(self.screen, WHITE, ((agent.x - 1/2) * self.cell_size, (agent.y - 1/2) * self.cell_size), 10)
-            piece_letter = self.font_small.render(str(agent.piece.letter), True, get_color(agent.piece.color, dark=True))
-            piece_pos = (agent.x - 3/4) * self.cell_size, (agent.y - 3/4) * self.cell_size
+
+            # Agent Speech
+            piece_letter = self.font_small.render(str(agent.my_speech), True, BLUE)
+            piece_pos = (agent_x - 3/4) * self.cell_size, (agent_y + 3/4) * self.cell_size
             self.screen.blit(piece_letter, piece_pos)
 
-        # PIECES
-        for piece in self.pieces:
-            piece_letter = self.font_normal.render(str(piece.letter), True, get_color(piece.color, dark = True))
-            piece_pos = ((piece.x - 1/2) * self.cell_size, (piece.y - 1/2) * self.cell_size)
+            # Agent Number
+            piece_letter = self.font_small.render(str(agent.my_number), True, BLACK)
+            piece_pos = (agent_x - 3/4) * self.cell_size, (agent_y - 3/4) * self.cell_size
+            self.screen.blit(piece_letter, piece_pos)
+
+            # Agent Guess
+            piece_letter = self.font_small.render(str(agent.number_guess), True, RED)
+            piece_pos = (agent_x - 3/4) * self.cell_size, (agent_y - 9/4) * self.cell_size
             self.screen.blit(piece_letter, piece_pos)
 
         pygame.display.flip()
     
     @property
     def env_info(self):
-        return (self.agents, self.pieces)
+        return (self.agents)
     
     @property
     def learning_agent(self):
